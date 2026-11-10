@@ -52,6 +52,13 @@ button { cursor: pointer; }
 .label { font-size: 13px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0; }
 .small { font-size: 14px; color: var(--muted); line-height: 1.45; margin: 0; }
 .spacer { flex: 1; }
+/* Pinned action at the bottom of a scrolling screen, lifted off the edge. */
+.dock {
+  position: sticky; bottom: 0; z-index: 5;
+  margin-bottom: calc(-1 * (var(--safe-bottom) + 24px));
+  padding: 16px 0 calc(var(--safe-bottom) + 24px);
+  background: linear-gradient(to bottom, transparent, var(--bg) 16px);
+}
 
 /* ---------- buttons ---------- */
 .btn {

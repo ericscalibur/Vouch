@@ -1,7 +1,7 @@
 import * as C from './core.js';
 import * as V from './vault.js';
 
-const APP_VERSION = '0.2.9';
+const APP_VERSION = '0.2.10';
 const RELEASES_URL = 'https://github.com/ericscalibur/Vouch/releases';
 const GITHUB_URL = 'https://github.com/ericscalibur/Vouch';
 const TBHS_URL = 'https://tbhs.sv';
@@ -474,7 +474,7 @@ function home() {
           </button>`).join('')}
       </div>
       <div class="spacer"></div>
-      <button class="btn primary" id="add">${icon.plus} Add someone</button>`
+      <div class="dock"><button class="btn primary" id="add">${icon.plus} Add someone</button></div>`
     : `
       <div class="empty">
         ${mark}
@@ -482,7 +482,7 @@ function home() {
         <p class="lead">Start with the people whose voice a scammer would most likely fake: family first.</p>
       </div>
       <div class="spacer"></div>
-      <button class="btn primary" id="add">${icon.plus} Add someone</button>`}
+      <div class="dock"><button class="btn primary" id="add">${icon.plus} Add someone</button></div>`}
   `);
   $('#settings').onclick = settings;
   drawUpdateBanner();
