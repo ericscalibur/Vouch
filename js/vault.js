@@ -1,5 +1,5 @@
 // PIN-encrypted local storage. Nothing ever leaves the device.
-import { b64u, unb64u } from './core.js';
+import { b64u, unb64u, forgetKeys } from './core.js';
 
 const subtle = globalThis.crypto.subtle;
 const STORE_KEY = 'vouch.vault.v1';
@@ -71,6 +71,7 @@ export async function changePin(pin) {
 
 export function lock() {
   key = null; data = null;
+  forgetKeys();
 }
 
 export function wipe() {

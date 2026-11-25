@@ -1,10 +1,11 @@
 import * as C from './core.js';
 import * as V from './vault.js';
 
-const APP_VERSION = '0.2.10';
+const APP_VERSION = '0.2.11';
 const RELEASES_URL = 'https://github.com/ericscalibur/Vouch/releases';
 const GITHUB_URL = 'https://github.com/ericscalibur/Vouch';
 const TBHS_URL = 'https://tbhs.sv';
+const OFFICIAL_URL = 'https://ericscalibur.github.io/Vouch/';
 const CONTACT_EMAIL = 'ericscalibur@protonmail.com';
 const LIGHTNING_ADDRESS = 'ericscalibur@blink.sv';
 const PIN_LENGTH = 6;
@@ -432,24 +433,61 @@ function setupPin() {
 }
 const exists = () => V.exists();
 
-let failures = 0, lockedUntil = 0;
+// Wrong-PIN lockout. It's kept in storage, so closing and reopening Vouch
+// doesn't reset it. The wait grows with each wrong PIN after the first four.
+const LOCKOUT_KEY = 'vouch.lockout';
+const FREE_TRIES = 4;
+const LOCKOUT_STEPS = [30, 60, 120, 300, 900, 3600]; // seconds
+function readLockout() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOCKOUT_KEY));
+    if (Number.isFinite(v?.failures) && Number.isFinite(v?.until)) return v;
+  } catch {}
+  return { failures: 0, until: 0 };
+}
+function writeLockout(v) {
+  try { v.failures ? localStorage.setItem(LOCKOUT_KEY, JSON.stringify(v)) : localStorage.removeItem(LOCKOUT_KEY); } catch {}
+}
+const waitText = ms => {
+  const s = Math.ceil(ms / 1000);
+  return `Too many tries. Wait ${s < 90 ? `${s} seconds` : `${Math.ceil(s / 60)} minutes`}.`;
+};
+// Returns a message if PIN entry is currently locked out, else null.
+function lockoutMessage() {
+  // Capped, so a phone clock set backwards can't stretch the wait forever.
+  const ms = Math.min(readLockout().until - Date.now(), LOCKOUT_STEPS[LOCKOUT_STEPS.length - 1] * 1000);
+  return ms > 0 ? waitText(ms) : null;
+}
+function pinFailed() {
+  const l = readLockout();
+  l.failures++;
+  if (l.failures > FREE_TRIES) {
+    const s = LOCKOUT_STEPS[Math.min(l.failures - FREE_TRIES - 1, LOCKOUT_STEPS.length - 1)];
+    l.until = Date.now() + s * 1000;
+    writeLockout(l);
+    return waitText(s * 1000);
+  }
+  writeLockout(l);
+  return 'Wrong PIN';
+}
+const pinSucceeded = () => writeLockout({ failures: 0, until: 0 });
+
 function lockScreen() {
   pinScreen({
     title: 'Vouch is locked',
     subtitle: 'Enter your PIN to open it.',
     hero: true,
     onPin: async pin => {
-      if (Date.now() < lockedUntil) return `Too many tries. Wait ${Math.ceil((lockedUntil - Date.now()) / 1000)}s.`;
+      const wait = lockoutMessage();
+      if (wait) return wait;
       if (await V.unlock(pin)) {
-        failures = 0; home(); keepStorage();
+        pinSucceeded(); home(); keepStorage();
         let from = null;
         try { from = sessionStorage.getItem('vouch.updatedFrom'); sessionStorage.removeItem('vouch.updatedFrom'); } catch {}
         if (from && from !== APP_VERSION) toast(`Updated to version ${APP_VERSION}`);
         return;
       }
-      failures++;
-      if (failures >= 5) { lockedUntil = Date.now() + 30_000 * (failures - 4); return 'Too many tries. Wait 30 seconds.'; }
-      return 'Wrong PIN';
+      return pinFailed();
     },
   });
 }
@@ -885,13 +923,10 @@ function settings() {
   $('#pin').onclick = () => pinScreen({
     title: 'Enter your current PIN', back: settings,
     onPin: async current => {
-      if (Date.now() < lockedUntil) return `Too many tries. Wait ${Math.ceil((lockedUntil - Date.now()) / 1000)}s.`;
-      if (!(await V.checkPin(current))) {
-        failures++;
-        if (failures >= 5) { lockedUntil = Date.now() + 30_000 * (failures - 4); return 'Too many tries. Wait 30 seconds.'; }
-        return 'Wrong PIN';
-      }
-      failures = 0;
+      const wait = lockoutMessage();
+      if (wait) return wait;
+      if (!(await V.checkPin(current))) return pinFailed();
+      pinSucceeded();
       newPin();
     },
   });
@@ -1015,6 +1050,8 @@ function help() {
       <h2>Updates</h2>
       <p>Vouch never updates itself. When a new version is published, you'll see <strong>Update available</strong> with a link to what changed. Nothing changes until you tap Update.</p>
       <p>One honest limit: whoever hosts Vouch could publish a version that skips this step. If that worries you, run your own copy. The README explains how.</p>
+      <h2>Where to get Vouch</h2>
+      <p>Vouch isn't in any app store. The official address is <strong>${esc(OFFICIAL_URL.replace(/^https:\/\//, ''))}</strong>. If someone sends you a link to a different address, it might be a fake. Tell them to install from the official one.</p>
       <h2>Good to know</h2>
       <p>Your phone's clock must be roughly right; automatic time is best. Vouch can't stop a scammer who calls you both at the same moment and relays words between you live. If anything feels off, hang up and call back.</p>
       <p>If you lose this phone or erase the app, pair again. There's no backup, by design.</p>
@@ -1069,6 +1106,15 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.ready.then(refreshUpdateStatus);
 }
 const relock = () => { V.lock(); lockScreen(); };
+
+// Also lock if Vouch is left open on screen, untouched, for a while.
+const IDLE_LOCK_MS = 5 * 60_000;
+let lastActive = Date.now();
+['pointerdown', 'keydown'].forEach(ev =>
+  document.addEventListener(ev, () => { lastActive = Date.now(); }, { capture: true, passive: true }));
+setInterval(() => {
+  if (V.isUnlocked() && !document.hidden && Date.now() - lastActive > IDLE_LOCK_MS) relock();
+}, 10_000);
 
 if (!window.isSecureContext || !crypto.subtle) {
   render(`<div class="spacer"></div><h1 class="title">Open Vouch over https</h1>

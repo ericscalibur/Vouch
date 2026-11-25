@@ -111,6 +111,10 @@ async function hmacKey(seed) {
   }
   return hmacCache.get(id);
 }
+// Called on lock: the cache is keyed by seed, so it must not outlive the unlocked session.
+export function forgetKeys() {
+  hmacCache.clear();
+}
 
 // kind: 'code' (normal) or 'duress'. role: whose code it is ('A' or 'B').
 export async function codeWords(seed, role, counter, kind = 'code') {

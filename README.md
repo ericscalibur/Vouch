@@ -4,6 +4,9 @@ Authenticate your closest contacts. Pair your phones once, then you can Vouch: r
 
 A cloned voice or deepfake video can sound like someone you love, but it can't produce words only the two of you share. Pair once with each person you trust. On any call after that, each of you reads out three words. If they match, it's really them.
 
+> **Official address: https://ericscalibur.github.io/Vouch/**
+> Vouch isn't in any app store, so this is the only place to get it. If an invite links anywhere else, don't install from that link. Install from this address instead, or from a copy you host yourself (see below).
+
 - **Offline PWA:** add it to your home screen on iOS or Android. No app store, no server, no accounts.
 - **Pair anywhere:** scan a QR code in person, or send an invite over any app and confirm 5 pairing words over a channel you already trust with them (their usual number or email; a live video call if nothing better).
 - **Directional codes:** you each have different words, so an impostor can't just repeat yours back.
