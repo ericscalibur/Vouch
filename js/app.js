@@ -1,7 +1,7 @@
 import * as C from './core.js';
 import * as V from './vault.js';
 
-const APP_VERSION = '0.2.11';
+const APP_VERSION = '0.2.12';
 const RELEASES_URL = 'https://github.com/ericscalibur/Vouch/releases';
 const GITHUB_URL = 'https://github.com/ericscalibur/Vouch';
 const TBHS_URL = 'https://tbhs.sv';
@@ -325,7 +325,8 @@ const tourSlides = (replay = false) => [
         <section class="card"><p class="label">You say</p>${wordList(demoWords.mine, 'compact')}</section>
         <section class="card accent"><p class="label">Alex should say</p>${wordList(demoWords.theirs, 'compact')}</section>
         <div class="timer"><div class="track"><div class="fill" style="width:62%"></div></div><span>1:52</span></div>
-      </div>`,
+      </div>
+      <p class="small">Words don't match? Tap <strong>They said something different</strong> and type theirs. It allows for words that just changed. Still no match? Hang up and call them back on their usual number.</p>`,
   },
   {
     body: () => `
