@@ -1,7 +1,7 @@
 import * as C from './core.js';
 import * as V from './vault.js';
 
-const APP_VERSION = '0.2.12';
+const APP_VERSION = '0.2.13';
 const RELEASES_URL = 'https://github.com/ericscalibur/Vouch/releases';
 const GITHUB_URL = 'https://github.com/ericscalibur/Vouch';
 const TBHS_URL = 'https://tbhs.sv';
@@ -779,12 +779,13 @@ function verify(id) {
   const c = findContact(id);
   const seed = C.unb64u(c.seed);
   const theirRole = C.otherRole(c.role);
-  let duress = false, counter = null;
+  let duress = false, counter = null, shown = [];
 
   render(`
     ${bar({ title: c.name, back: true, right: `<button class="icon-btn" id="more" aria-label="Options">${icon.more}</button>` })}
     <section class="card say" id="say">
       <p class="label">You say<span class="dot" id="dot"></span></p>
+      <button class="copy-words" id="copy-mine" aria-label="Copy your words">${icon.copy}</button>
       <div id="mine"></div>
     </section>
     <section class="card accent">
@@ -807,6 +808,7 @@ function verify(id) {
     ]);
     if (!$('#mine')) return;
     $('#mine').innerHTML = wordList(mine);
+    shown = mine;
     $('#theirs').innerHTML = wordList(theirs);
     $('#dot').classList.toggle('on', duress);
     counter = n;
@@ -830,6 +832,14 @@ function verify(id) {
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => say.addEventListener(ev, cancel));
   say.addEventListener('contextmenu', e => e.preventDefault());
   cleanups.push(cancel);
+
+  // Copy whatever words are showing (duress ones too, if switched), without starting a hold.
+  const copyBtn = $('#copy-mine');
+  copyBtn.addEventListener('pointerdown', e => e.stopPropagation());
+  copyBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(shown.join(' ')); toast('Words copied'); }
+    catch { toast('Couldn’t copy'); }
+  };
 }
 
 function checkSheet(c, seed, theirRole) {
