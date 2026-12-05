@@ -1,7 +1,7 @@
 import * as C from './core.js';
 import * as V from './vault.js';
 
-const APP_VERSION = '0.2.13';
+const APP_VERSION = '0.2.14';
 const RELEASES_URL = 'https://github.com/ericscalibur/Vouch/releases';
 const GITHUB_URL = 'https://github.com/ericscalibur/Vouch';
 const TBHS_URL = 'https://tbhs.sv';
@@ -98,7 +98,7 @@ async function persist() {
 }
 
 // Ask the browser to treat Vouch's storage as important, so it's never cleared
-// to free up space. There's no backup yet, so losing it would mean re-pairing everyone.
+// to free up space. There's no backup (only an in-person move), so losing it would mean re-pairing everyone.
 async function keepStorage() {
   try {
     if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
@@ -268,12 +268,12 @@ function drawInstallBanner() {
   });
 }
 
-function pageQR(text = location.origin + location.pathname) {
+function pageQR(text = location.origin + location.pathname, level = 'M', cls = '') {
   try {
-    const qr = window.qrcode(0, 'M');
+    const qr = window.qrcode(0, level);
     qr.addData(text);
     qr.make();
-    return `<div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>`;
+    return `<div class="qr ${cls}">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>`;
   } catch { return ''; }
 }
 
@@ -519,6 +519,7 @@ function home() {
         ${mark}
         <h2 class="title" style="font-size:24px">Add someone you trust</h2>
         <p class="lead">Start with the people whose voice a scammer would most likely fake: family first.</p>
+        <button class="btn ghost" id="move-in">Moving from another phone?</button>
       </div>
       <div class="spacer"></div>
       <div class="dock"><button class="btn primary" id="add">${icon.plus} Add someone</button></div>`}
@@ -527,6 +528,7 @@ function home() {
   drawUpdateBanner();
   drawInstallBanner();
   $('#add').onclick = addContact;
+  $('#move-in')?.addEventListener('click', () => receiveMove(home));
   $app.querySelectorAll('.contact').forEach(el => {
     el.onclick = () => {
       const c = findContact(el.dataset.id);
@@ -722,23 +724,26 @@ async function confirmPair(id, theirPub) {
 }
 
 // ---------- scanner ----------
-function scanQR() {
+// Resolves with the first matching code. With onCode, keeps scanning (e.g. a
+// loop of frames) until onCode returns true, then resolves true.
+function scanQR({ match = t => t.includes('vouch1.'), prompt = 'Point at their Vouch code', fallback = 'Paste their invite instead.', onCode = null } = {}) {
   return new Promise(async resolve => {
     if (!navigator.mediaDevices?.getUserMedia || !window.jsQR) {
-      toast('Camera not available. Paste their invite instead.');
+      toast(`Camera not available. ${fallback}`);
       return resolve(null);
     }
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
     } catch {
-      toast('Camera access was blocked. Paste their invite instead.');
+      toast(`Camera access was blocked. ${fallback}`);
       return resolve(null);
     }
     const el = document.createElement('div');
     el.className = 'scanner';
     el.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div>
-      <div class="scan-ui"><p class="lead" style="color:#fff">Point at their Vouch code</p>
+      <div class="scan-ui"><p class="lead" style="color:#fff">${esc(prompt)}</p>
+      <p class="lead" id="scan-status" style="color:#fff" aria-live="polite"></p>
       <button class="btn" id="scan-cancel">Cancel</button></div>`;
     document.body.appendChild(el);
     const video = el.querySelector('video');
@@ -766,7 +771,10 @@ function scanQR() {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-        if (code?.data?.includes('vouch1.')) { navigator.vibrate?.(40); return finish(code.data); }
+        if (code?.data && match(code.data)) {
+          if (!onCode) { navigator.vibrate?.(40); return finish(code.data); }
+          if (onCode(code.data, t => { el.querySelector('#scan-status').textContent = t; })) { navigator.vibrate?.(40); return finish(true); }
+        }
       }
       requestAnimationFrame(tick);
     };
@@ -906,6 +914,245 @@ function manageSheet(c) {
   };
 }
 
+// ---------- move to a new phone ----------
+// In person only: the new phone shows a one-time key, the old phone scans it
+// and plays its paired contacts back as a loop of encrypted QR frames. Both
+// phones then show three check words. The new phone adds the contacts and the
+// old phone erases them only once the user confirms the words match.
+// No file, no clipboard, no share sheet: nothing that can be sent to someone else.
+const FRAME_MS = 300;
+const MOVE_WARNING = `Only do this between two phones in your own hands. Vouch will never ask you to do this for someone else, and nobody legitimate will either. Whoever gets your contacts can pass as you.`;
+
+function moveSheet() {
+  const s = sheet(`
+    <h2>Move to a new phone</h2>
+    <p class="small">Have both phones with you. Which one is this?</p>
+    <button class="btn primary" id="old">This is my old phone</button>
+    <button class="btn" id="new">This is my new phone</button>
+    <button class="btn ghost" id="cancel">Cancel</button>`);
+  s.querySelector('#old').onclick = sendMove;
+  s.querySelector('#new').onclick = () => receiveMove(settings);
+  s.querySelector('#cancel').onclick = closeSheet;
+}
+
+// Keep the screen on while the QR loop plays.
+async function keepAwake() {
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (lock) cleanups.push(() => lock.release().catch(() => {}));
+  } catch { /* not supported or refused: the user can tap the screen */ }
+}
+
+// ----- old phone -----
+function sendMove() {
+  const moving = contacts().filter(c => c.status === 'paired');
+  const staying = contacts().length - moving.length;
+  render(`
+    ${bar({ title: 'Move to a new phone', back: true })}
+    <h2 class="title">Send your contacts to your new phone</h2>
+    <p class="lead">They go from this screen straight to the new phone's camera. Once you confirm they arrived, you can erase them from this phone (best) or keep a copy here.</p>
+    <p class="result warn">${MOVE_WARNING}</p>
+    <ol class="howto">
+      <li><span>On the new phone, set up Vouch, then tap <strong>Moving from another phone?</strong> (or <strong>Settings › Move to a new phone › This is my new phone</strong>).</span></li>
+      <li><span>Scan the code it shows with this phone.</span></li>
+      <li><span>Hold the new phone's camera over this screen until it has everything.</span></li>
+      <li><span>Check both phones show the same three words.</span></li>
+    </ol>
+    <p class="small">${moving.length
+      ? `${moving.length} ${moving.length === 1 ? 'contact' : 'contacts'} will move.`
+      : `You have no paired contacts to move yet.`}
+      ${staying ? ` ${staying} unfinished ${staying === 1 ? 'pairing stays' : 'pairings stay'} here. Start ${staying === 1 ? 'it' : 'those'} again on the new phone.` : ''}</p>
+    <div class="spacer"></div>
+    <button class="btn primary" id="go" ${moving.length ? '' : 'disabled'}>Continue</button>`);
+  wireBack(settings);
+  $('#go').onclick = () => pinScreen({
+    title: 'Enter your PIN',
+    subtitle: 'To send your contacts to your new phone.',
+    back: sendMove,
+    onPin: async pin => {
+      const wait = lockoutMessage();
+      if (wait) return wait;
+      if (!(await V.checkPin(pin))) return pinFailed();
+      pinSucceeded();
+      scanNewPhone(moving.map(c => c.id));
+    },
+  });
+}
+
+async function scanNewPhone(ids) {
+  const text = await scanQR({
+    match: t => t.includes('vouchrecv1.'),
+    prompt: 'Point at the code on your new phone',
+    fallback: 'Moving needs the camera.',
+  });
+  if (!text) return sendMove();
+  let sent;
+  try {
+    const recvPub = C.parseMoveKey(text);
+    sent = await C.sealMove(ids.map(findContact), recvPub);
+  } catch (e) {
+    toast(e.message || 'Couldn’t read that code');
+    return sendMove();
+  }
+  playFrames(ids, sent);
+}
+
+function playFrames(ids, { frames, words }) {
+  const svgs = frames.map(f => pageQR(f, 'L', 'big'));
+  render(`
+    ${bar({ title: 'Move to a new phone', back: true })}
+    <h2 class="title">Hold your new phone over this</h2>
+    <p class="small">The code keeps changing. Keep the new phone's camera on it until it says it has everything.</p>
+    <div id="frame">${svgs[0]}</div>
+    <p class="small" style="text-align:center" id="part"></p>
+    <div class="spacer"></div>
+    <button class="btn primary" id="done">The new phone has everything</button>
+    <button class="btn ghost" id="stop">Cancel</button>`);
+  const cancel = () => { toast('Nothing was moved'); settings(); };
+  wireBack(cancel);
+  $('#stop').onclick = cancel;
+  let i = 0;
+  const show = () => {
+    $('#frame').innerHTML = svgs[i];
+    $('#part').textContent = frames.length > 1 ? `Part ${i + 1} of ${frames.length}` : '';
+    i = (i + 1) % frames.length;
+  };
+  show();
+  const iv = setInterval(show, FRAME_MS);
+  cleanups.push(() => clearInterval(iv));
+  keepAwake();
+  $('#done').onclick = () => confirmSent(ids, words);
+}
+
+function confirmSent(ids, words) {
+  render(`
+    ${bar({ title: 'Move to a new phone', back: true })}
+    <h2 class="title">Do the words match?</h2>
+    <p class="lead">Your new phone shows three words now. They should be exactly these:</p>
+    <section class="card accent">${wordList(words)}</section>
+    <p class="small">If they match, your contacts arrived safely and only from this phone. Best to erase them here now, so only your new phone can vouch for you.</p>
+    <div class="spacer"></div>
+    <div class="actions">
+      <button class="btn primary" id="yes">They match. Erase from this phone</button>
+      <button class="btn" id="keep">They match. Keep them here too</button>
+      <button class="btn danger" id="no">They don't match</button>
+    </div>`);
+  wireBack(settings);
+  const finished = (title, text) => {
+    render(`
+      <div class="empty">
+        ${mark}
+        <h2 class="title" style="font-size:24px">${title}</h2>
+        <p class="lead">${text} Your words stay the same, so nobody needs to pair again.</p>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn primary" id="ok">Done</button>`);
+    wireBack(home);
+    $('#ok').onclick = home;
+  };
+  $('#yes').onclick = async () => {
+    const gone = new Set(ids);
+    V.get().contacts = contacts().filter(c => !gone.has(c.id));
+    await persist();
+    finished('Moved', 'Your contacts are on your new phone and erased from this one.');
+  };
+  $('#keep').onclick = () => {
+    const s = sheet(`
+      <h2>Keep them on both phones?</h2>
+      <p class="result warn">Both phones will be able to vouch as you. If either one is lost or stolen, its PIN is all that protects your contacts.</p>
+      <p class="small">Fine for a backup phone you keep somewhere safe, with its own PIN. If you stop using one of them, erase Vouch from it (Settings › Erase everything).</p>
+      <button class="btn primary" id="sure">Keep on both</button>
+      <button class="btn ghost" id="cancel">Cancel</button>`);
+    s.querySelector('#cancel').onclick = closeSheet;
+    s.querySelector('#sure').onclick = () => finished('Copied', 'Your contacts are now on both phones.');
+  };
+  $('#no').onclick = () => {
+    const s = sheet(`
+      <h2>Stop here</h2>
+      <p class="result bad">Your contacts stay on this phone. On the new phone, tap <strong>They don't match</strong> so nothing is added.</p>
+      <p class="small">If you didn't scan your own new phone, someone may be trying to copy your contacts. Don't send them again.</p>
+      <button class="btn primary" id="ok">OK</button>`);
+    s.querySelector('#ok').onclick = home;
+  };
+}
+
+// ----- new phone -----
+async function receiveMove(back) {
+  const { pub, privJwk } = await C.generateKeyPair();   // one-time, held only in memory
+  render(`
+    ${bar({ title: 'Receive from your old phone', back: true })}
+    <section class="card">
+      <div class="step"><b>1</b><h2>Let your old phone scan this</h2></div>
+      <p class="small">On the old phone: <strong>Settings › Move to a new phone › This is my old phone</strong>.</p>
+      ${pageQR(C.encodeMoveKey(pub))}
+    </section>
+    <section class="card">
+      <div class="step"><b>2</b><h2>Scan your old phone</h2></div>
+      <p class="small">It plays a changing code. Hold this phone's camera over it until it has everything.</p>
+      <button class="btn primary" id="scan">${icon.scan} Scan the old phone</button>
+    </section>
+    <p class="result warn">Only receive from your own old phone. If someone asks you to scan their Vouch, don't: contacts from them would let them pass as people you trust.</p>`);
+  wireBack(back);
+  $('#scan').onclick = async () => {
+    const col = C.frameCollector();
+    const ok = await scanQR({
+      match: t => t.includes('vouchmove1.'),
+      prompt: 'Point at the code on your old phone',
+      fallback: 'Moving needs the camera.',
+      onCode: (text, status) => {
+        if (col.add(text)) status(`Got ${col.received} of ${col.total}`);
+        return col.done;
+      },
+    });
+    if (!ok) return;
+    let got;
+    try {
+      got = await C.openMove(privJwk, pub, col.payload());
+    } catch {
+      toast('That didn’t come through right. Start again.');
+      return receiveMove(back);
+    }
+    confirmReceived(got, back);
+  };
+}
+
+function confirmReceived({ contacts: incoming, words }, back) {
+  const have = new Set(contacts().filter(c => c.seed).map(c => c.seed));
+  const fresh = incoming.filter(c => !have.has(c.seed));
+  const dupes = incoming.length - fresh.length;
+  render(`
+    ${bar({ title: 'Receive from your old phone', back: true })}
+    <h2 class="title">Do the words match?</h2>
+    <p class="lead">Your old phone shows three words now. Add these contacts only if they're exactly the same.</p>
+    <section class="card accent">${wordList(words)}</section>
+    <p class="label">${fresh.length} ${fresh.length === 1 ? 'contact' : 'contacts'} to add</p>
+    <p class="small">${fresh.map(c => esc(c.name)).join(', ') || 'None'}${dupes ? `. ${dupes} already on this phone.` : ''}</p>
+    <div class="spacer"></div>
+    <div class="actions">
+      <button class="btn primary" id="yes">${fresh.length ? `They match. Add ${fresh.length === 1 ? 'it' : 'them'}` : 'They match. Done'}</button>
+      <button class="btn danger" id="no">They don't match</button>
+    </div>`);
+  const discard = () => { toast('Nothing was added'); back(); };
+  wireBack(discard);
+  $('#yes').onclick = async () => {
+    const now = Date.now();
+    for (const c of fresh) contacts().push({ id: newId(), status: 'paired', created: now, ...c });
+    await persist();
+    toast(fresh.length
+      ? `Added ${fresh.length} ${fresh.length === 1 ? 'contact' : 'contacts'}. Now finish on the old phone.`
+      : 'Already here. Now finish on the old phone.');
+    home();
+  };
+  $('#no').onclick = () => {
+    const s = sheet(`
+      <h2>Nothing was added</h2>
+      <p class="result bad">If the words differ, these contacts didn't come from your own old phone. Someone may be trying to slip fake contacts onto this phone.</p>
+      <p class="small">On your old phone, tap <strong>They don't match</strong> too, so it keeps its contacts.</p>
+      <button class="btn primary" id="ok">OK</button>`);
+    s.querySelector('#ok').onclick = back;
+  };
+}
+
 // ---------- settings & help ----------
 function settings() {
   render(`
@@ -915,6 +1162,7 @@ function settings() {
       <button class="contact" id="help"><span class="name">How Vouch works</span><span class="chev">${icon.chev}</span></button>
       <button class="contact" id="tour"><span class="name">Take the tour</span><span class="chev">${icon.chev}</span></button>
       ${installed() ? '' : `<button class="contact" id="install"><span class="name">Add to Home Screen</span><span class="chev">${icon.chev}</span></button>`}
+      <button class="contact" id="move"><span class="name">Move to a new phone</span><span class="chev">${icon.chev}</span></button>
       <button class="contact" id="pin"><span class="name">Change PIN</span><span class="chev">${icon.chev}</span></button>
       <button class="contact" id="lock"><span class="name">Lock now</span><span class="chev">${icon.chev}</span></button>
       <button class="contact" id="update"><span><div class="name">Check for updates</div><div class="meta" id="update-meta">You have version ${APP_VERSION} · ${installed() ? 'Home Screen app' : 'in the browser'}</div></span><span class="chev">${icon.chev}</span></button>
@@ -931,6 +1179,7 @@ function settings() {
   $('#lock').onclick = relock;
   $('#update').onclick = checkForUpdate;
   $('#contact').onclick = contactScreen;
+  $('#move').onclick = moveSheet;
   $('#pin').onclick = () => pinScreen({
     title: 'Enter your current PIN', back: settings,
     onPin: async current => {
@@ -1065,6 +1314,9 @@ function help() {
       <p>Vouch isn't in any app store. The official address is <strong>${esc(OFFICIAL_URL.replace(/^https:\/\//, ''))}</strong>. If someone sends you a link to a different address, it might be a fake. Tell them to install from the official one.</p>
       <h2>Good to know</h2>
       <p>Your phone's clock must be roughly right; automatic time is best. Vouch can't stop a scammer who calls you both at the same moment and relays words between you live. If anything feels off, hang up and call back.</p>
+      <h2>Getting a new phone</h2>
+      <p>Go to <strong>Settings › Move to a new phone</strong> on both phones. Your contacts go straight from the old phone's screen to the new phone's camera. Then erase them from the old phone, or keep them there too if it's a backup phone you keep safe. Your words stay the same, so nobody has to pair again.</p>
+      <p>Only ever do this between two phones in your own hands. Nobody legitimate will ask you to scan or show a Vouch move code.</p>
       <p>If you lose this phone or erase the app, pair again. There's no backup, by design.</p>
     </div>`);
   wireBack(settings);

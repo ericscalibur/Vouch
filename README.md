@@ -12,6 +12,7 @@ A cloned voice or deepfake video can sound like someone you love, but it can't p
 - **Directional codes:** you each have different words, so an impostor can't just repeat yours back.
 - **Duress words:** press and hold your words to quietly signal you're under pressure.
 - **Encrypted on device:** contacts are locked behind a PIN.
+- **Move to a new phone:** in person only. The new phone shows a one-time key, the old phone scans it and plays your contacts back as a loop of encrypted QR codes. Both phones show three check words; once they match, the new phone adds the contacts and the old phone erases its copy (recommended) or keeps it, e.g. for a backup phone. No file and no export, so there's nothing a scammer can talk you into sending.
 - **No surprise updates:** new versions wait for your approval.
 
 Want help securing your family against impersonation or protecting your Bitcoin? [The Bitcoin Hardware Store](https://tbhs.sv) offers private security sessions, in person in El Salvador or remotely.
