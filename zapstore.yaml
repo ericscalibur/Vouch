@@ -1,0 +1,3 @@
+repository: https://github.com/ericscalibur/vouch
+metadata_sources:
+    - github
