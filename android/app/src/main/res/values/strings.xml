@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Vouch</string>
+    <string name="title_activity_main">Vouch</string>
+    <string name="package_name">com.ericscalibur.vouch</string>
+    <string name="custom_url_scheme">com.ericscalibur.vouch</string>
+</resources>

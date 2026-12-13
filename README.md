@@ -121,3 +121,15 @@ Ideas under consideration, not promises:
 ## License
 
 AGPL-3.0
+
+## Verifying Android releases
+
+Official Vouch Android APKs are signed with this certificate:
+
+SHA-256: `4d42e4e6e6b8b065d8ceee75a9c81ae6d086ee182432fb6da61aee9933418df2`
+
+To check an APK before installing it:
+
+    apksigner verify --print-certs vouch.apk
+
+The `SHA-256 digest` it prints must match the fingerprint above. If it doesn't, don't install it.
